@@ -132,6 +132,8 @@ def make_handler(pairing_key, controller, static_root):
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
         def log_request(self, code="-", size="-"):
+            if not str(code).startswith("5"):
+                return
             path = urlsplit(self.path).path
             if path not in STATIC_FILES and path not in ("/api/status", "/api/input"):
                 path = "<other>"

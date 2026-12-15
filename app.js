@@ -5,11 +5,18 @@
   const connectionLabel = document.querySelector("#connection-label");
   const setupNotice = document.querySelector("#setup-notice");
   const modeToggle = document.querySelector("#mode-toggle");
-  const gestureTitle = document.querySelector("#gesture-title");
-  const gestureHint = document.querySelector("#gesture-hint");
-  const modeLabel = document.querySelector(".mode-label");
+  const firstUseGuide = document.querySelector("#first-use-guide");
+  const modeToggleLabel = modeToggle.querySelector("span");
   const setupMessage = setupNotice.querySelector("p");
   const pointers = new Map();
+  const usedStorageKey = "phone-mouse-used";
+  let hasUsedController = false;
+  try {
+    hasUsedController = window.localStorage.getItem(usedStorageKey) === "true";
+  } catch {
+    hasUsedController = false;
+  }
+  firstUseGuide.hidden = !key || hasUsedController;
   let trackpadMode = false;
   let pinchDistance = null;
   let scrollRemainder = 0;
@@ -20,6 +27,15 @@
     connection.classList.toggle("is-connected", connected);
     connectionLabel.textContent = label;
     setupNotice.hidden = Boolean(key);
+  };
+
+  const markControllerUsed = () => {
+    firstUseGuide.hidden = true;
+    try {
+      window.localStorage.setItem(usedStorageKey, "true");
+    } catch {
+      // The guide still dismisses for this page session when storage is unavailable.
+    }
   };
 
   const request = async (path, body) => {
@@ -43,6 +59,7 @@
   const showPairingIssue = () => {
     unavailable = true;
     invalidPairing = true;
+    firstUseGuide.hidden = true;
     setConnection(false, "Link expired");
     setupMessage.textContent =
       "This link does not match the running companion. Scan its current QR code or reopen the full link printed by the PC.";
@@ -91,22 +108,20 @@
 
   modeToggle.addEventListener("pointerdown", (event) => event.stopPropagation());
   modeToggle.addEventListener("click", () => {
+    markControllerUsed();
     trackpadMode = !trackpadMode;
     modeToggle.setAttribute("aria-pressed", String(trackpadMode));
     modeToggle.setAttribute(
       "aria-label",
       trackpadMode ? "Switch to scroll mode" : "Switch to trackpad mode",
     );
-    gestureTitle.textContent = trackpadMode ? "Move the cursor" : "Swipe to scroll";
-    gestureHint.textContent = trackpadMode
-      ? "Tap to click · pinch to zoom"
-      : "Up to go down · down to go up";
-    modeLabel.textContent = trackpadMode ? "TRACKPAD MODE" : "SCROLL MODE";
+    modeToggleLabel.textContent = trackpadMode ? "Scroll" : "Trackpad";
   });
 
   surface.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     event.preventDefault();
+    markControllerUsed();
     surface.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, {
       x: event.clientX,

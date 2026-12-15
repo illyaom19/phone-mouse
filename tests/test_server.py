@@ -60,7 +60,7 @@ class PairingQrTests(unittest.TestCase):
     def test_prints_scannable_black_and_white_qr_matrix(self):
         output = io.StringIO()
         with patch("sys.stdout", output):
-            server.print_pairing_qr("http://192.168.1.8:8000/?key=test-key")
+            server.print_pairing_qr("http://example.test:8000/?key=test-key")
 
         rendered = output.getvalue()
         self.assertIn("Scan this QR code with your phone", rendered)

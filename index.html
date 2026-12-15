@@ -20,7 +20,7 @@
         </div>
       </header>
 
-      <section class="controller" aria-live="polite">
+      <section class="controller" aria-label="Phone mouse surface">
         <div class="orbit orbit-outer"></div>
         <div class="orbit orbit-inner"></div>
         <div class="gesture-icon" aria-hidden="true">
@@ -28,9 +28,10 @@
           <span class="gesture-line"></span>
           <span class="arrow arrow-down">↓</span>
         </div>
-        <p id="gesture-title" class="gesture-title">Swipe to scroll</p>
-        <p id="gesture-hint" class="gesture-hint">Up to go down · down to go up</p>
-        <p class="pinch-hint">Pinch to zoom</p>
+        <div id="first-use-guide" class="first-use-guide" hidden>
+          <p>Swipe to scroll · pinch to zoom</p>
+          <p>Tap to click · use Trackpad for pointer control</p>
+        </div>
       </section>
 
       <div id="setup-notice" class="setup-notice" hidden>
@@ -38,10 +39,6 @@
         <p>To control your PC, run the companion on it and open the phone link it prints.</p>
       </div>
 
-      <footer class="bottom-bar">
-        <span class="mode-label">SCROLL MODE</span>
-        <span class="bottom-tip">Tap anywhere to click</span>
-      </footer>
     </main>
 
     <button id="mode-toggle" class="mode-toggle" type="button" aria-pressed="false" aria-label="Switch to trackpad mode">
