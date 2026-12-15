@@ -12,6 +12,10 @@
   const DOUBLE_TAP_RADIUS_PX = 28;
   const MULTI_TOUCH_DEADZONE_PX = 9;
   const PINCH_DEADZONE_PX = 24;
+  const EDGE_ZONE_PX = 48;
+  const EDGE_DWELL_MS = 140;
+  const EDGE_MIN_SPEED = 70;
+  const EDGE_MAX_SPEED = 480;
   const DRAG_HEARTBEAT_MS = 2000;
 
   const key = new URLSearchParams(location.search).get("key");
@@ -36,6 +40,8 @@
   let keyboardLastValue = "";
   let activeDragPointer = null;
   let dragHeartbeat = null;
+  let edgeMotionFrame = null;
+  let edgeMotionState = null;
   let unavailable = false;
   let invalidPairing = false;
   let inputQueue = [];
@@ -88,6 +94,73 @@
   const sendTrackpadMove = (pointer, dx, dy, now) => {
     const speed = trackpadSpeed(pointer, dx, dy, now);
     send({ type: "move", dx: Math.round(dx * speed), dy: Math.round(dy * speed) });
+  };
+
+  const stopEdgeMotion = () => {
+    if (edgeMotionFrame !== null) cancelAnimationFrame(edgeMotionFrame);
+    edgeMotionFrame = null;
+    edgeMotionState = null;
+  };
+
+  const getEdgeAxis = (position, size, lastDelta) => {
+    const leadingDistance = position;
+    const trailingDistance = size - position;
+    const towardLeading = lastDelta < 0 && leadingDistance < EDGE_ZONE_PX;
+    const towardTrailing = lastDelta > 0 && trailingDistance < EDGE_ZONE_PX;
+    if (!towardLeading && !towardTrailing) return { direction: 0, proximity: 0 };
+    const proximity = 1 - Math.min(leadingDistance, trailingDistance) / EDGE_ZONE_PX;
+    return {
+      direction: towardLeading ? -1 : 1,
+      proximity: Math.max(0, Math.min(1, proximity)),
+    };
+  };
+
+  const updateEdgeMotion = (pointer, now) => {
+    const x = getEdgeAxis(pointer.x, window.innerWidth, pointer.lastDirectionX);
+    const y = getEdgeAxis(pointer.y, window.innerHeight, pointer.lastDirectionY);
+    if (!x.direction && !y.direction) {
+      stopEdgeMotion();
+      return;
+    }
+
+    if (!edgeMotionState || edgeMotionState.pointerId !== pointer.id) {
+      stopEdgeMotion();
+      edgeMotionState = { pointerId: pointer.id, enteredAt: now, lastFrameAt: now, remainderX: 0, remainderY: 0 };
+    }
+    edgeMotionState.directionX = x.direction;
+    edgeMotionState.directionY = y.direction;
+    edgeMotionState.speedX = EDGE_MIN_SPEED + (EDGE_MAX_SPEED - EDGE_MIN_SPEED) * x.proximity ** 2;
+    edgeMotionState.speedY = EDGE_MIN_SPEED + (EDGE_MAX_SPEED - EDGE_MIN_SPEED) * y.proximity ** 2;
+    if (edgeMotionFrame !== null) return;
+
+    const tick = (frameTime) => {
+      edgeMotionFrame = null;
+      const state = edgeMotionState;
+      if (
+        !state
+        || !trackpadMode
+        || !pointers.has(state.pointerId)
+      ) {
+        stopEdgeMotion();
+        return;
+      }
+
+      const elapsed = Math.min(frameTime - state.lastFrameAt, 32);
+      state.lastFrameAt = frameTime;
+      if (frameTime - state.enteredAt >= EDGE_DWELL_MS) {
+        state.remainderX += state.directionX * state.speedX * elapsed / 1000;
+        state.remainderY += state.directionY * state.speedY * elapsed / 1000;
+        const dx = Math.trunc(state.remainderX);
+        const dy = Math.trunc(state.remainderY);
+        if (dx || dy) {
+          state.remainderX -= dx;
+          state.remainderY -= dy;
+          send({ type: "move", dx, dy });
+        }
+      }
+      edgeMotionFrame = requestAnimationFrame(tick);
+    };
+    edgeMotionFrame = requestAnimationFrame(tick);
   };
 
   const cancelPendingTrackpadClick = () => {
@@ -338,6 +411,7 @@
 
   const releaseMouseDrag = (pointerId) => {
     if (activeDragPointer !== pointerId) return;
+    stopEdgeMotion();
     activeDragPointer = null;
     stopDragHeartbeat();
     send({ type: "button", button: "left", pressed: false });
@@ -369,6 +443,7 @@
       releaseMouseDrag(pointer.id);
       return;
     }
+    if (edgeMotionState?.pointerId === pointer.id) stopEdgeMotion();
     if (canceled) {
       if (pointer.dragEligible) flushPendingTrackpadClick();
       return;
@@ -501,6 +576,7 @@
   modeToggle.addEventListener("click", () => {
     markModeUsed(trackpadMode ? "trackpad" : "scroll");
     flushPendingTrackpadClick();
+    stopEdgeMotion();
     if (activeDragPointer !== null) releaseMouseDrag(activeDragPointer);
     cancelMomentum();
     trackpadMode = !trackpadMode;
@@ -599,6 +675,7 @@
     if (pointers.size > 1) {
       scrollRemainder = 0;
       flushPendingTrackpadClick();
+      stopEdgeMotion();
       for (const activePointer of pointers.values()) activePointer.pinched = true;
       beginMultiTouchGesture();
     } else if (trackpadMode && !pointer.dragEligible) {
@@ -664,6 +741,9 @@
           sendTrackpadMove(pointer, moveX, moveY, now);
         }
       }
+      if (dx !== 0) pointer.lastDirectionX = Math.sign(dx);
+      if (dy !== 0) pointer.lastDirectionY = Math.sign(dy);
+      updateEdgeMotion(pointer, now);
       return;
     }
 

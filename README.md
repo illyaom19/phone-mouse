@@ -34,6 +34,7 @@ Pushing a `v*` tag, or manually running the release workflow, builds the Windows
 - Pinch to zoom.
 - Tap **Trackpad** in the corner to move the PC pointer with one finger.
 - In trackpad mode, use one finger to move the pointer, tap to click, or hold for a right-click. A tap waits briefly for a second tap; move during the second tap to drag, while two stationary taps remain a double-click.
+- Keep moving toward a screen edge and hold there to continue moving the pointer; movement speeds up closer to the edge.
 - Use two fingers to scroll in trackpad mode; pinch to zoom in either mode.
 - Tap **Scroll** to return to scroll mode.
 - Select a text field on the PC, then tap **Keyboard** on the phone to open its keyboard and type into that field.
