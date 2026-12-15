@@ -14,14 +14,20 @@ class FakeController:
     def __init__(self):
         self.actions = []
 
-    def scroll(self, delta):
-        self.actions.append(("scroll", delta))
+    def scroll(self, dx, dy):
+        self.actions.append(("scroll", dx, dy))
 
     def move(self, dx, dy):
         self.actions.append(("move", dx, dy))
 
     def click(self, button):
         self.actions.append(("click", button))
+
+    def press(self, button):
+        self.actions.append(("press", button))
+
+    def release(self, button):
+        self.actions.append(("release", button))
 
     def zoom(self, delta):
         self.actions.append(("zoom", delta))
@@ -31,24 +37,29 @@ class InputValidationTests(unittest.TestCase):
     def test_dispatches_each_supported_action(self):
         controller = FakeController()
         for action in (
-            {"type": "scroll", "delta": -3},
+            {"type": "scroll", "dx": 0, "dy": -3},
             {"type": "move", "dx": 2.5, "dy": -4},
             {"type": "click", "button": "right"},
+            {"type": "button", "button": "left", "pressed": True},
+            {"type": "button", "button": "left", "pressed": False},
             {"type": "zoom", "delta": 1},
         ):
             server.dispatch_input(action, controller)
         self.assertEqual(controller.actions, [
-            ("scroll", -3), ("move", 2.5, -4), ("click", "right"), ("zoom", 1),
+            ("scroll", 0, -3), ("move", 2.5, -4), ("click", "right"),
+            ("press", "left"), ("release", "left"), ("zoom", 1),
         ])
 
     def test_rejects_malformed_and_unsafe_values(self):
         for action in (
             {"type": "scroll", "delta": True},
             {"type": "scroll", "delta": 1001},
+            {"type": "scroll", "dx": 2, "dy": -1},
             {"type": "move", "dx": float("inf"), "dy": 0},
             {"type": "move", "dx": 10001, "dy": 0},
             {"type": "move", "dx": 10 ** 1000, "dy": 0},
             {"type": "click", "button": "middle"},
+            {"type": "button", "button": "left", "pressed": 1},
             {"type": "zoom", "delta": 0},
             {"type": "click", "button": "left", "extra": 1},
         ):
@@ -67,6 +78,35 @@ class PairingQrTests(unittest.TestCase):
         self.assertIn("\x1b[40m", rendered)
         self.assertIn("\x1b[47m", rendered)
         self.assertTrue(rendered.rstrip().endswith("\x1b[0m"))
+
+
+class DragWatchdogTests(unittest.TestCase):
+    def test_releases_buttons_left_pressed_by_a_lost_connection(self):
+        class StopAfterOneCheck:
+            def __init__(self):
+                self.checks = 0
+
+            def wait(self, _timeout):
+                self.checks += 1
+                return self.checks > 1
+
+        class Mouse:
+            def __init__(self):
+                self.released = []
+
+            def release(self, button):
+                self.released.append(button)
+
+        controller = object.__new__(server.DesktopInput)
+        controller._watchdog_stop = StopAfterOneCheck()
+        controller._input_lock = threading.Lock()
+        controller._pressed_buttons = {"left": 0}
+        controller._mouse = Mouse()
+
+        server.DesktopInput._release_stale_buttons(controller)
+
+        self.assertEqual(controller._mouse.released, ["left"])
+        self.assertEqual(controller._pressed_buttons, {})
 
 
 class HttpAuthTests(unittest.TestCase):
@@ -114,7 +154,7 @@ class HttpAuthTests(unittest.TestCase):
         })
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"ok": True})
-        self.assertEqual(self.controller.actions, [("scroll", 2)])
+        self.assertEqual(self.controller.actions, [("scroll", 0, 2)])
 
     def test_only_allowlisted_static_routes_are_served(self):
         self.assertEqual(self.request("GET", "/README.md")[0], 404)

@@ -10,6 +10,8 @@ import platform
 import secrets
 import socket
 import sys
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -43,12 +45,17 @@ def validate_input(data):
 
     action_type = data.get("type")
     if action_type == "scroll":
-        if set(data) != {"type", "delta"}:
-            raise InputValidationError("Scroll requires only type and delta")
-        delta = data["delta"]
-        if type(delta) is not int or abs(delta) > MAX_SCROLL_DELTA:
-            raise InputValidationError("Scroll delta must be an integer from -1000 to 1000")
-        return ("scroll", delta)
+        if set(data) == {"type", "delta"}:
+            dx, dy = 0, data["delta"]
+        elif set(data) == {"type", "dx", "dy"}:
+            dx, dy = data["dx"], data["dy"]
+        else:
+            raise InputValidationError("Scroll requires type with delta or dx and dy")
+        if (type(dx) is not int or type(dy) is not int
+                or abs(dx) > MAX_SCROLL_DELTA or abs(dy) > MAX_SCROLL_DELTA
+                or (dx and dy)):
+            raise InputValidationError("Scroll needs one integer axis delta from -1000 to 1000")
+        return ("scroll", dx, dy)
 
     if action_type == "move":
         if set(data) != {"type", "dx", "dy"}:
@@ -65,6 +72,13 @@ def validate_input(data):
             raise InputValidationError("Click button must be left or right")
         return ("click", data["button"])
 
+    if action_type == "button":
+        if (set(data) != {"type", "button", "pressed"}
+                or data["button"] not in ("left", "right")
+                or type(data["pressed"]) is not bool):
+            raise InputValidationError("Button requires left/right and a boolean pressed value")
+        return ("button", data["button"], data["pressed"])
+
     if action_type == "zoom":
         if set(data) != {"type", "delta"} or type(data["delta"]) is not int or data["delta"] not in (-1, 1):
             raise InputValidationError("Zoom delta must be -1 or 1")
@@ -77,11 +91,13 @@ def dispatch_input(data, controller):
     """Validate and dispatch one action to a controller exposing input methods."""
     action = validate_input(data)
     if action[0] == "scroll":
-        controller.scroll(action[1])
+        controller.scroll(action[1], action[2])
     elif action[0] == "move":
         controller.move(action[1], action[2])
     elif action[0] == "click":
         controller.click(action[1])
+    elif action[0] == "button":
+        (controller.press if action[2] else controller.release)(action[1])
     else:
         controller.zoom(action[1])
 
@@ -104,15 +120,36 @@ class DesktopInput:
 
         self._buttons = {"left": Button.left, "right": Button.right}
         self._zoom_modifier = Key.cmd if platform.system() == "Darwin" else Key.ctrl
+        self._pressed_buttons = {}
+        self._input_lock = threading.Lock()
+        self._watchdog_stop = threading.Event()
+        self._watchdog = threading.Thread(target=self._release_stale_buttons, daemon=True)
+        self._watchdog.start()
 
-    def scroll(self, delta):
-        self._mouse.scroll(0, delta)
+    def scroll(self, dx, dy):
+        self._mouse.scroll(dx, dy)
 
     def move(self, dx, dy):
-        self._mouse.move(round(dx), round(dy))
+        with self._input_lock:
+            now = time.monotonic()
+            for button in self._pressed_buttons:
+                self._pressed_buttons[button] = now
+            self._mouse.move(round(dx), round(dy))
 
     def click(self, button):
         self._mouse.click(self._buttons[button])
+
+    def press(self, button):
+        native_button = self._buttons[button]
+        with self._input_lock:
+            self._mouse.press(native_button)
+            self._pressed_buttons[native_button] = time.monotonic()
+
+    def release(self, button):
+        native_button = self._buttons[button]
+        with self._input_lock:
+            self._mouse.release(native_button)
+            self._pressed_buttons.pop(native_button, None)
 
     def zoom(self, delta):
         self._keyboard.press(self._zoom_modifier)
@@ -120,6 +157,27 @@ class DesktopInput:
             self._mouse.scroll(0, delta)
         finally:
             self._keyboard.release(self._zoom_modifier)
+
+    def close(self):
+        self._watchdog_stop.set()
+        with self._input_lock:
+            for button in tuple(self._pressed_buttons):
+                self._mouse.release(button)
+            self._pressed_buttons.clear()
+        self._watchdog.join(timeout=1)
+
+    def _release_stale_buttons(self):
+        while not self._watchdog_stop.wait(1):
+            now = time.monotonic()
+            with self._input_lock:
+                stale_buttons = [
+                    button
+                    for button, last_seen in self._pressed_buttons.items()
+                    if now - last_seen > 10
+                ]
+                for button in stale_buttons:
+                    self._mouse.release(button)
+                    del self._pressed_buttons[button]
 
 
 def make_handler(pairing_key, controller, static_root):
@@ -322,6 +380,7 @@ def main():
     try:
         server = ThreadingHTTPServer(("0.0.0.0", args.port), handler)
     except OSError as exc:
+        controller.close()
         print(
             f"Startup error: could not bind to 0.0.0.0:{args.port}: {exc}. "
             "Check that the port is available and permitted by your firewall.",
@@ -342,6 +401,7 @@ def main():
         print("\nStopping phone-mouse bridge.")
     finally:
         server.server_close()
+        controller.close()
     return 0
 
 

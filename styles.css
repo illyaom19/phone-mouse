@@ -148,6 +148,25 @@ a {
   background: linear-gradient(var(--accent), rgba(196, 242, 107, 0.24));
 }
 
+.trackpad-glyph {
+  display: none;
+  width: 50px;
+  height: 50px;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.surface.is-trackpad-mode .arrow,
+.surface.is-trackpad-mode .gesture-line {
+  display: none;
+}
+
+.surface.is-trackpad-mode .trackpad-glyph {
+  display: block;
+}
+
 .first-use-guide {
   position: relative;
   z-index: 1;

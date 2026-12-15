@@ -30,10 +30,11 @@ Pushing a `v*` tag, or manually running the release workflow, builds the Windows
 
 ## Gestures
 
-- Swipe up to scroll down; swipe down to scroll up.
+- In scroll mode, swipe up/down or side to side to scroll; fast swipes continue with momentum.
 - Pinch to zoom.
-- Tap to click.
-- Tap **Trackpad** in the corner to move the PC pointer with one finger. Tap again to return to scroll mode.
+- Tap **Trackpad** in the corner to move the PC pointer with one finger.
+- In trackpad mode, tap to click and hold for a right-click. Tap, then tap and hold while dragging to drag with the left button held.
+- Tap **Scroll** to return to scroll mode.
 
 The pairing link contains a temporary key that changes every time the companion starts. Only share it with devices you trust on your network. Stop the companion with `Ctrl+C` when finished.
 
