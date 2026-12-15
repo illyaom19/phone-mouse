@@ -1,0 +1,149 @@
+(() => {
+  const key = new URLSearchParams(location.search).get("key");
+  const surface = document.querySelector("#surface");
+  const connection = document.querySelector("#connection");
+  const connectionLabel = document.querySelector("#connection-label");
+  const setupNotice = document.querySelector("#setup-notice");
+  const modeToggle = document.querySelector("#mode-toggle");
+  const gestureTitle = document.querySelector("#gesture-title");
+  const gestureHint = document.querySelector("#gesture-hint");
+  const modeLabel = document.querySelector(".mode-label");
+  const pointers = new Map();
+  let trackpadMode = false;
+  let pinchDistance = null;
+  let scrollRemainder = 0;
+  let unavailable = false;
+
+  const setConnection = (connected, label) => {
+    connection.classList.toggle("is-connected", connected);
+    connectionLabel.textContent = label;
+    setupNotice.hidden = Boolean(key);
+  };
+
+  const request = async (path, body) => {
+    if (!key) return;
+    const options = body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, key }),
+        }
+      : { method: "GET" };
+    const response = await fetch(path, options);
+    if (!response.ok) throw new Error(`Bridge returned ${response.status}`);
+    return response.json();
+  };
+
+  const send = (payload) => {
+    if (!key || unavailable) return;
+    request("/api/input", payload).catch(() => {
+      unavailable = true;
+      setConnection(false, "Bridge unavailable");
+    });
+  };
+
+  const checkConnection = async () => {
+    if (!key) {
+      setConnection(false, "Open PC link");
+      return;
+    }
+    try {
+      await request(`/api/status?key=${encodeURIComponent(key)}`);
+      unavailable = false;
+      setConnection(true, "Connected to PC");
+    } catch {
+      setConnection(false, "PC not found");
+    }
+  };
+
+  const getDistance = () => {
+    const [first, second] = [...pointers.values()];
+    if (!first || !second) return null;
+    return Math.hypot(first.x - second.x, first.y - second.y);
+  };
+
+  modeToggle.addEventListener("pointerdown", (event) => event.stopPropagation());
+  modeToggle.addEventListener("click", () => {
+    trackpadMode = !trackpadMode;
+    modeToggle.setAttribute("aria-pressed", String(trackpadMode));
+    modeToggle.setAttribute(
+      "aria-label",
+      trackpadMode ? "Switch to scroll mode" : "Switch to trackpad mode",
+    );
+    gestureTitle.textContent = trackpadMode ? "Move the cursor" : "Swipe to scroll";
+    gestureHint.textContent = trackpadMode
+      ? "Tap to click · pinch to zoom"
+      : "Up to go down · down to go up";
+    modeLabel.textContent = trackpadMode ? "TRACKPAD MODE" : "SCROLL MODE";
+  });
+
+  surface.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    surface.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: 0,
+      time: Date.now(),
+    });
+    pinchDistance = pointers.size === 2 ? getDistance() : null;
+  });
+
+  surface.addEventListener("pointermove", (event) => {
+    const pointer = pointers.get(event.pointerId);
+    if (!pointer) return;
+    event.preventDefault();
+    const dx = event.clientX - pointer.x;
+    const dy = event.clientY - pointer.y;
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+    pointer.moved += Math.hypot(dx, dy);
+
+    if (pointers.size >= 2) {
+      const distance = getDistance();
+      if (distance !== null && pinchDistance !== null && Math.abs(distance - pinchDistance) >= 24) {
+        send({ type: "zoom", delta: distance > pinchDistance ? 1 : -1 });
+        pinchDistance = distance;
+      } else if (pinchDistance === null) {
+        pinchDistance = distance;
+      }
+      return;
+    }
+
+    if (trackpadMode) {
+      send({ type: "move", dx: Math.round(dx * 1.7), dy: Math.round(dy * 1.7) });
+      return;
+    }
+
+    scrollRemainder += dy;
+    const steps = Math.trunc(scrollRemainder / 34);
+    if (steps !== 0) {
+      send({ type: "scroll", delta: steps });
+      scrollRemainder -= steps * 34;
+    }
+  });
+
+  const releasePointer = (event) => {
+    const pointer = pointers.get(event.pointerId);
+    if (!pointer) return;
+    pointers.delete(event.pointerId);
+    pinchDistance = pointers.size === 2 ? getDistance() : null;
+    if (pointers.size === 0) scrollRemainder = 0;
+    if (Date.now() - pointer.time < 280 && pointer.moved < 12) {
+      send({ type: "click", button: "left" });
+    }
+  };
+
+  surface.addEventListener("pointerup", releasePointer);
+  surface.addEventListener("pointercancel", (event) => {
+    pointers.delete(event.pointerId);
+    pinchDistance = pointers.size === 2 ? getDistance() : null;
+  });
+  surface.addEventListener("contextmenu", (event) => event.preventDefault());
+
+  checkConnection();
+  window.setInterval(checkConnection, 2500);
+})();

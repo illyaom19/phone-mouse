@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Local HTTP bridge for phone-based mouse input."""
+
+import argparse
+import json
+import math
+import mimetypes
+import platform
+import secrets
+import socket
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+
+MAX_BODY_SIZE = 16 * 1024
+MAX_SCROLL_DELTA = 1000
+MAX_MOVE_DELTA = 10000
+STATIC_FILES = {
+    "/": "index.html",
+    "/index.html": "index.html",
+    "/styles.css": "styles.css",
+    "/app.js": "app.js",
+}
+
+
+class InputValidationError(ValueError):
+    """Raised when an input action does not match the supported contract."""
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def validate_input(data):
+    """Return a normalized input action, or raise InputValidationError."""
+    if not isinstance(data, dict):
+        raise InputValidationError("Request must be a JSON object")
+
+    action_type = data.get("type")
+    if action_type == "scroll":
+        if set(data) != {"type", "delta"}:
+            raise InputValidationError("Scroll requires only type and delta")
+        delta = data["delta"]
+        if type(delta) is not int or abs(delta) > MAX_SCROLL_DELTA:
+            raise InputValidationError("Scroll delta must be an integer from -1000 to 1000")
+        return ("scroll", delta)
+
+    if action_type == "move":
+        if set(data) != {"type", "dx", "dy"}:
+            raise InputValidationError("Move requires only type, dx, and dy")
+        dx, dy = data["dx"], data["dy"]
+        if (not _is_number(dx) or not _is_number(dy)
+                or abs(dx) > MAX_MOVE_DELTA or abs(dy) > MAX_MOVE_DELTA
+                or not math.isfinite(dx) or not math.isfinite(dy)):
+            raise InputValidationError("Move deltas must be finite numbers from -10000 to 10000")
+        return ("move", dx, dy)
+
+    if action_type == "click":
+        if set(data) != {"type", "button"} or data["button"] not in ("left", "right"):
+            raise InputValidationError("Click button must be left or right")
+        return ("click", data["button"])
+
+    if action_type == "zoom":
+        if set(data) != {"type", "delta"} or type(data["delta"]) is not int or data["delta"] not in (-1, 1):
+            raise InputValidationError("Zoom delta must be -1 or 1")
+        return ("zoom", data["delta"])
+
+    raise InputValidationError("Unsupported input type")
+
+
+def dispatch_input(data, controller):
+    """Validate and dispatch one action to a controller exposing input methods."""
+    action = validate_input(data)
+    if action[0] == "scroll":
+        controller.scroll(action[1])
+    elif action[0] == "move":
+        controller.move(action[1], action[2])
+    elif action[0] == "click":
+        controller.click(action[1])
+    else:
+        controller.zoom(action[1])
+
+
+class DesktopInput:
+    """Thin pynput wrapper, initialized only when starting the real server."""
+
+    def __init__(self):
+        try:
+            from pynput.keyboard import Controller as KeyboardController, Key
+            from pynput.mouse import Button, Controller as MouseController
+            self._mouse = MouseController()
+            self._keyboard = KeyboardController()
+        except (ImportError, OSError, RuntimeError) as exc:
+            raise RuntimeError(
+                "Could not initialize pynput. Install dependencies with "
+                "'python3 -m pip install -r requirements.txt' and ensure this "
+                "session has access to a graphical desktop (DISPLAY/WAYLAND_DISPLAY)."
+            ) from exc
+
+        self._buttons = {"left": Button.left, "right": Button.right}
+        self._zoom_modifier = Key.cmd if platform.system() == "Darwin" else Key.ctrl
+
+    def scroll(self, delta):
+        self._mouse.scroll(0, delta)
+
+    def move(self, dx, dy):
+        self._mouse.move(round(dx), round(dy))
+
+    def click(self, button):
+        self._mouse.click(self._buttons[button])
+
+    def zoom(self, delta):
+        self._keyboard.press(self._zoom_modifier)
+        try:
+            self._mouse.scroll(0, delta)
+        finally:
+            self._keyboard.release(self._zoom_modifier)
+
+
+def make_handler(pairing_key, controller, static_root):
+    static_root = Path(static_root).resolve()
+
+    class RequestHandler(BaseHTTPRequestHandler):
+        server_version = "PhoneMouse/1.0"
+
+        def log_message(self, fmt, *args):
+            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+        def log_request(self, code="-", size="-"):
+            path = urlsplit(self.path).path
+            if path not in STATIC_FILES and path not in ("/api/status", "/api/input"):
+                path = "<other>"
+            sys.stderr.write(
+                f'{self.address_string()} - "{self.command} {path} {self.request_version}" {code}\n'
+            )
+
+        def _send_json(self, status, payload):
+            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _authorized(self, key):
+            return isinstance(key, str) and secrets.compare_digest(key, pairing_key)
+
+        def do_GET(self):
+            parsed = urlsplit(self.path)
+            if parsed.path == "/api/status":
+                values = parse_qs(parsed.query, keep_blank_values=True).get("key", [])
+                if len(values) != 1 or not self._authorized(values[0]):
+                    self._send_json(401, {"error": "Invalid or missing pairing key"})
+                    return
+                self._send_json(200, {"connected": True})
+                return
+
+            asset = STATIC_FILES.get(parsed.path)
+            if asset is None:
+                self.send_error(404)
+                return
+            file_path = (static_root / asset).resolve()
+            if file_path.parent != static_root:
+                self.send_error(404)
+                return
+            try:
+                body = file_path.read_bytes()
+            except OSError:
+                self.send_error(404)
+                return
+            content_type = mimetypes.guess_type(asset)[0] or "application/octet-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; connect-src 'self'; script-src 'self'; "
+                "style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            )
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            if urlsplit(self.path).path != "/api/input":
+                self.send_error(404)
+                return
+            if self.headers.get("Transfer-Encoding"):
+                self._send_json(400, {"error": "Transfer-Encoding is not supported"})
+                self.close_connection = True
+                return
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self._send_json(411, {"error": "A valid Content-Length is required"})
+                self.close_connection = True
+                return
+            if length < 0:
+                self._send_json(400, {"error": "Invalid Content-Length"})
+                self.close_connection = True
+                return
+            if length > MAX_BODY_SIZE:
+                self._send_json(413, {"error": "Request body is too large"})
+                self.close_connection = True
+                return
+            if self.headers.get_content_type() != "application/json":
+                self._send_json(415, {"error": "Content-Type must be application/json"})
+                self.close_connection = True
+                return
+            try:
+                data = json.loads(self.rfile.read(length))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(400, {"error": "Invalid JSON"})
+                return
+            if not isinstance(data, dict) or not self._authorized(data.get("key")):
+                self._send_json(401, {"error": "Invalid or missing pairing key"})
+                return
+            action = {key: value for key, value in data.items() if key != "key"}
+            try:
+                dispatch_input(action, controller)
+            except InputValidationError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            except Exception as exc:
+                self.log_error("Input dispatch failed: %s", exc)
+                self._send_json(500, {"error": "Input dispatch failed"})
+                return
+            self._send_json(200, {"ok": True})
+
+        def do_PUT(self):
+            self.send_error(405)
+
+        def do_DELETE(self):
+            self.send_error(405)
+
+    return RequestHandler
+
+
+def get_lan_ip():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        sock.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run the phone-mouse local input bridge.")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+
+    try:
+        controller = DesktopInput()
+    except RuntimeError as exc:
+        print(f"Startup error: {exc}", file=sys.stderr)
+        return 1
+
+    pairing_key = secrets.token_urlsafe(24)
+    handler = make_handler(pairing_key, controller, Path(__file__).parent)
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", args.port), handler)
+    except OSError as exc:
+        print(
+            f"Startup error: could not bind to 0.0.0.0:{args.port}: {exc}. "
+            "Check that the port is available and permitted by your firewall.",
+            file=sys.stderr,
+        )
+        return 1
+    server.daemon_threads = True
+    print(
+        f"Phone-mouse bridge listening on 0.0.0.0:{args.port}\n"
+        f"Pair this phone at http://{get_lan_ip()}:{args.port}/?key={pairing_key}",
+        flush=True,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping phone-mouse bridge.")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

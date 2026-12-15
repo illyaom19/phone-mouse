@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#111310">
+    <meta name="description" content="Turn your phone into a simple PC scroll controller and trackpad.">
+    <title>phone-mouse</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <main id="surface" class="surface" aria-label="Phone mouse controller">
+      <header class="topbar">
+        <a class="wordmark" href="./" aria-label="phone-mouse home">phone<span>-</span>mouse</a>
+        <div id="connection" class="connection" role="status">
+          <span class="connection-dot"></span>
+          <span id="connection-label">Not connected</span>
+        </div>
+      </header>
+
+      <section class="controller" aria-live="polite">
+        <div class="orbit orbit-outer"></div>
+        <div class="orbit orbit-inner"></div>
+        <div class="gesture-icon" aria-hidden="true">
+          <span class="arrow arrow-up">↑</span>
+          <span class="gesture-line"></span>
+          <span class="arrow arrow-down">↓</span>
+        </div>
+        <p id="gesture-title" class="gesture-title">Swipe to scroll</p>
+        <p id="gesture-hint" class="gesture-hint">Up to go down · down to go up</p>
+        <p class="pinch-hint">Pinch to zoom</p>
+      </section>
+
+      <div id="setup-notice" class="setup-notice" hidden>
+        <span class="notice-mark" aria-hidden="true">i</span>
+        <p>To control your PC, run the companion on it and open the phone link it prints.</p>
+      </div>
+
+      <footer class="bottom-bar">
+        <span class="mode-label">SCROLL MODE</span>
+        <span class="bottom-tip">Tap anywhere to click</span>
+      </footer>
+    </main>
+
+    <button id="mode-toggle" class="mode-toggle" type="button" aria-pressed="false" aria-label="Switch to trackpad mode">
+      <svg class="trackpad-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="3"></rect>
+        <path d="M4 14.5h16M12 14.5v4.7"></path>
+        <circle cx="12" cy="9.5" r="1"></circle>
+      </svg>
+      <span>Trackpad</span>
+    </button>
+  </body>
+</html>
