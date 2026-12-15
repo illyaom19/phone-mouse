@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to publish
+        required: true
+        default: v0.1.0
+        type: string
 
 jobs:
   build:
@@ -15,18 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
-            asset: phone-mouse-linux-x86_64
-            extension: ""
           - runner: windows-2022
             asset: phone-mouse-windows-x86_64.exe
             extension: ".exe"
-          - runner: macos-15-intel
-            asset: phone-mouse-macos-x86_64
-            extension: ""
-          - runner: macos-15
-            asset: phone-mouse-macos-arm64
-            extension: ""
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -64,8 +62,9 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/* \
+          gh release create "$RELEASE_TAG" release-assets/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "phone-mouse $GITHUB_REF_NAME" \
+            --title "phone-mouse $RELEASE_TAG" \
             --generate-notes

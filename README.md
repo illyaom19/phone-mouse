@@ -26,7 +26,7 @@ Start the companion:
 python server.py
 ```
 
-Pushing a `v*` tag builds Windows x64, Linux x64, and macOS Intel/Apple Silicon executables and publishes them as a GitHub Release.
+Pushing a `v*` tag, or manually running the release workflow, builds the Windows x64 executable and publishes it as a GitHub Release.
 
 ## Gestures
 
