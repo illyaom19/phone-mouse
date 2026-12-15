@@ -22,6 +22,8 @@ import qrcode
 MAX_BODY_SIZE = 16 * 1024
 MAX_SCROLL_DELTA = 1000
 MAX_MOVE_DELTA = 10000
+MAX_TEXT_LENGTH = 512
+KEYBOARD_KEYS = {"backspace", "delete", "enter", "tab"}
 STATIC_FILES = {
     "/": "index.html",
     "/index.html": "index.html",
@@ -79,6 +81,23 @@ def validate_input(data):
             raise InputValidationError("Button requires left/right and a boolean pressed value")
         return ("button", data["button"], data["pressed"])
 
+    if action_type == "text":
+        text = data.get("text")
+        if (set(data) != {"type", "text"} or not isinstance(text, str)
+                or not text or len(text) > MAX_TEXT_LENGTH
+                or any(ord(char) < 32 and char not in "\n\t" for char in text)):
+            raise InputValidationError("Text must contain 1 to 512 printable characters")
+        return ("text", text)
+
+    if action_type == "key":
+        if (set(data) != {"type", "key_name", "repeat"}
+                or not isinstance(data["key_name"], str)
+                or data["key_name"] not in KEYBOARD_KEYS
+                or type(data["repeat"]) is not int
+                or not 1 <= data["repeat"] <= 64):
+            raise InputValidationError("Key must be supported and repeat from 1 to 64")
+        return ("key", data["key_name"], data["repeat"])
+
     if action_type == "zoom":
         if set(data) != {"type", "delta"} or type(data["delta"]) is not int or data["delta"] not in (-1, 1):
             raise InputValidationError("Zoom delta must be -1 or 1")
@@ -98,6 +117,10 @@ def dispatch_input(data, controller):
         controller.click(action[1])
     elif action[0] == "button":
         (controller.press if action[2] else controller.release)(action[1])
+    elif action[0] == "text":
+        controller.type_text(action[1])
+    elif action[0] == "key":
+        controller.press_key(action[1], action[2])
     else:
         controller.zoom(action[1])
 
@@ -119,6 +142,12 @@ class DesktopInput:
             ) from exc
 
         self._buttons = {"left": Button.left, "right": Button.right}
+        self._keyboard_keys = {
+            "backspace": Key.backspace,
+            "delete": Key.delete,
+            "enter": Key.enter,
+            "tab": Key.tab,
+        }
         self._zoom_modifier = Key.cmd if platform.system() == "Darwin" else Key.ctrl
         self._pressed_buttons = {}
         self._input_lock = threading.Lock()
@@ -138,6 +167,14 @@ class DesktopInput:
 
     def click(self, button):
         self._mouse.click(self._buttons[button])
+
+    def type_text(self, text):
+        self._keyboard.type(text)
+
+    def press_key(self, key, repeat):
+        for _ in range(repeat):
+            self._keyboard.press(self._keyboard_keys[key])
+            self._keyboard.release(self._keyboard_keys[key])
 
     def press(self, button):
         native_button = self._buttons[button]

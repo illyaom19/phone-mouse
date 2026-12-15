@@ -29,6 +29,12 @@ class FakeController:
     def release(self, button):
         self.actions.append(("release", button))
 
+    def type_text(self, text):
+        self.actions.append(("text", text))
+
+    def press_key(self, key, repeat):
+        self.actions.append(("key", key, repeat))
+
     def zoom(self, delta):
         self.actions.append(("zoom", delta))
 
@@ -42,12 +48,16 @@ class InputValidationTests(unittest.TestCase):
             {"type": "click", "button": "right"},
             {"type": "button", "button": "left", "pressed": True},
             {"type": "button", "button": "left", "pressed": False},
+            {"type": "text", "text": "Hi there!"},
+            {"type": "key", "key_name": "enter", "repeat": 1},
+            {"type": "key", "key_name": "backspace", "repeat": 3},
             {"type": "zoom", "delta": 1},
         ):
             server.dispatch_input(action, controller)
         self.assertEqual(controller.actions, [
             ("scroll", 0, -3), ("move", 2.5, -4), ("click", "right"),
-            ("press", "left"), ("release", "left"), ("zoom", 1),
+            ("press", "left"), ("release", "left"), ("text", "Hi there!"),
+            ("key", "enter", 1), ("key", "backspace", 3), ("zoom", 1),
         ])
 
     def test_rejects_malformed_and_unsafe_values(self):
@@ -60,6 +70,12 @@ class InputValidationTests(unittest.TestCase):
             {"type": "move", "dx": 10 ** 1000, "dy": 0},
             {"type": "click", "button": "middle"},
             {"type": "button", "button": "left", "pressed": 1},
+            {"type": "text", "text": ""},
+            {"type": "text", "text": "x" * (server.MAX_TEXT_LENGTH + 1)},
+            {"type": "text", "text": "bad\x00text"},
+            {"type": "key", "key_name": "unsupported", "repeat": 1},
+            {"type": "key", "key_name": [], "repeat": 1},
+            {"type": "key", "key_name": "backspace", "repeat": 65},
             {"type": "zoom", "delta": 0},
             {"type": "click", "button": "left", "extra": 1},
         ):
@@ -164,6 +180,7 @@ class HttpAuthTests(unittest.TestCase):
         status, body = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(b"<title>phone-mouse</title>", body)
+        self.assertIn(b'id="keyboard-toggle"', body)
 
         status, body = self.request("GET", "/app.js")
         self.assertEqual(status, 200)

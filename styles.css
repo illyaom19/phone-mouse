@@ -213,6 +213,107 @@ a {
   -webkit-tap-highlight-color: transparent;
 }
 
+.keyboard-toggle {
+  position: fixed;
+  z-index: 3;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: max(18px, env(safe-area-inset-left));
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border: 1px solid rgba(196, 242, 107, 0.62);
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.3);
+  color: #20251a;
+  font-size: 12px;
+  font-weight: 680;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.keyboard-toggle svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.keyboard-toggle:active {
+  transform: scale(0.97);
+}
+
+.keyboard-toggle.is-focused {
+  border-color: #e7ffc0;
+  background: #e0ffad;
+  box-shadow: 0 0 0 3px rgba(196, 242, 107, 0.2), 0 8px 26px rgba(0, 0, 0, 0.3);
+  color: #20251a;
+}
+
+.keyboard-dock {
+  position: fixed;
+  z-index: 4;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(78px, calc(env(safe-area-inset-bottom) + 72px));
+  left: max(18px, env(safe-area-inset-left));
+  width: min(100% - 36px, 560px);
+  margin: 0 auto;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  background: rgba(31, 33, 28, 0.97);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+}
+
+.keyboard-dock[hidden] {
+  display: none;
+}
+
+.keyboard-dock textarea {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  max-height: 120px;
+  resize: none;
+  padding: 12px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  outline: none;
+  background: #171914;
+  color: #f0f1eb;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.25;
+  touch-action: manipulation;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.keyboard-dock textarea::placeholder {
+  color: #85897e;
+}
+
+.keyboard-dock textarea:focus {
+  border-color: rgba(196, 242, 107, 0.62);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .mode-toggle:active {
   transform: scale(0.97);
 }
@@ -287,6 +388,15 @@ a {
   .mode-toggle {
     right: 40px;
     bottom: 32px;
+  }
+
+  .keyboard-toggle {
+    bottom: 32px;
+    left: 40px;
+  }
+
+  .keyboard-dock {
+    bottom: 96px;
   }
 
   .setup-notice {

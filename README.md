@@ -33,9 +33,10 @@ Pushing a `v*` tag, or manually running the release workflow, builds the Windows
 - In scroll mode, swipe up/down or side to side to scroll; fast swipes continue with momentum.
 - Pinch to zoom.
 - Tap **Trackpad** in the corner to move the PC pointer with one finger.
-- In trackpad mode, use one finger to move the pointer, tap to click, or hold for a right-click. Double-tap and hold while moving to drag with the left button held.
+- In trackpad mode, use one finger to move the pointer, tap to click, or hold for a right-click. A tap waits briefly for a second tap; move during the second tap to drag, while two stationary taps remain a double-click.
 - Use two fingers to scroll in trackpad mode; pinch to zoom in either mode.
 - Tap **Scroll** to return to scroll mode.
+- Select a text field on the PC, then tap **Keyboard** on the phone to open its keyboard and type into that field.
 
 The pairing link contains a temporary key that changes every time the companion starts. Only share it with devices you trust on your network. Stop the companion with `Ctrl+C` when finished.
 

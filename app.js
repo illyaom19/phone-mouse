@@ -8,7 +8,7 @@
   const TRACKPAD_BASE_SPEED = 1.65;
   const TRACKPAD_MAX_ACCELERATION = 1.35;
   const LONG_PRESS_MS = 520;
-  const DOUBLE_TAP_MS = 420;
+  const DOUBLE_TAP_MS = 350;
   const DOUBLE_TAP_RADIUS_PX = 28;
   const MULTI_TOUCH_DEADZONE_PX = 9;
   const PINCH_DEADZONE_PX = 24;
@@ -20,6 +20,9 @@
   const connectionLabel = document.querySelector("#connection-label");
   const setupNotice = document.querySelector("#setup-notice");
   const modeToggle = document.querySelector("#mode-toggle");
+  const keyboardToggle = document.querySelector("#keyboard-toggle");
+  const keyboardDock = document.querySelector("#keyboard-dock");
+  const keyboardInput = document.querySelector("#keyboard-input");
   const firstUseGuide = document.querySelector("#first-use-guide");
   const modeToggleLabel = modeToggle.querySelector("span");
   const setupMessage = setupNotice.querySelector("p");
@@ -29,7 +32,8 @@
   let multiTouchGesture = null;
   let scrollRemainder = 0;
   let momentumFrame = null;
-  let lastTrackpadTap = null;
+  let pendingTrackpadClick = null;
+  let keyboardLastValue = "";
   let activeDragPointer = null;
   let dragHeartbeat = null;
   let unavailable = false;
@@ -86,13 +90,80 @@
     send({ type: "move", dx: Math.round(dx * speed), dy: Math.round(dy * speed) });
   };
 
+  const cancelPendingTrackpadClick = () => {
+    if (!pendingTrackpadClick) return;
+    window.clearTimeout(pendingTrackpadClick.timer);
+    pendingTrackpadClick = null;
+  };
+
+  const flushPendingTrackpadClick = () => {
+    if (!pendingTrackpadClick) return;
+    cancelPendingTrackpadClick();
+    send({ type: "click", button: "left" });
+  };
+
+  const deferTrackpadClick = (pointer) => {
+    if (pendingTrackpadClick) flushPendingTrackpadClick();
+    const pending = { x: pointer.startX, y: pointer.startY, time: Date.now(), timer: null };
+    pending.timer = window.setTimeout(() => {
+      if (pendingTrackpadClick !== pending) return;
+      pendingTrackpadClick = null;
+      send({ type: "click", button: "left" });
+    }, DOUBLE_TAP_MS);
+    pendingTrackpadClick = pending;
+  };
+
+  const sendKeyboardText = (text) => {
+    for (let offset = 0; offset < text.length; offset += 512) {
+      send({ type: "text", text: text.slice(offset, offset + 512) });
+    }
+  };
+
+  const sendKeyboardKey = (keyName, repeat) => {
+    while (repeat > 0) {
+      const count = Math.min(repeat, 64);
+      send({ type: "key", key_name: keyName, repeat: count });
+      repeat -= count;
+    }
+  };
+
+  const setKeyboardOpen = (open) => {
+    keyboardDock.hidden = !open;
+    keyboardToggle.setAttribute("aria-expanded", String(open));
+    keyboardToggle.setAttribute("aria-label", open ? "Close keyboard" : "Open keyboard for PC");
+    keyboardToggle.classList.toggle("is-focused", open && document.activeElement === keyboardInput);
+    if (open) {
+      keyboardInput.focus();
+    } else {
+      keyboardInput.blur();
+    }
+  };
+
+  const sendKeyboardChanges = () => {
+    const currentValue = keyboardInput.value;
+    if (currentValue === keyboardLastValue) return;
+    let prefixLength = 0;
+    while (
+      prefixLength < keyboardLastValue.length
+      && prefixLength < currentValue.length
+      && keyboardLastValue[prefixLength] === currentValue[prefixLength]
+    ) {
+      prefixLength += 1;
+    }
+    const removed = keyboardLastValue.length - prefixLength;
+    const inserted = currentValue.slice(prefixLength);
+    if (removed > 0) sendKeyboardKey("backspace", removed);
+    if (inserted) sendKeyboardText(inserted);
+    keyboardLastValue = currentValue;
+  };
+
   const showModeGuide = () => {
     const mode = trackpadMode ? "trackpad" : "scroll";
     guideLines[0].textContent = trackpadMode
       ? "Move pointer · tap to click · hold for right-click"
       : "Swipe up/down or side to side to scroll · pinch to zoom";
     guideLines[1].textContent = trackpadMode
-      ? "Two fingers scroll · pinch to zoom · double-tap and drag"
+      ? "Two fingers scroll · pinch to zoom · double-tap then drag"
       : "Tap to click · use Trackpad for pointer control";
     firstUseGuide.hidden = !key || hasUsedMode(mode);
   };
@@ -296,29 +367,31 @@
 
     if (pointer.dragging) {
       releaseMouseDrag(pointer.id);
-      lastTrackpadTap = null;
       return;
     }
-    if (canceled || pointer.pinched) return;
-    if (pointer.rightClickCandidate) {
-      send({ type: "click", button: "right" });
-      markModeUsed("trackpad");
-      lastTrackpadTap = null;
+    if (canceled) {
+      if (pointer.dragEligible) flushPendingTrackpadClick();
       return;
     }
+    if (pointer.pinched) return;
     if (pointer.rightClicked) {
-      lastTrackpadTap = null;
       return;
     }
 
     const heldFor = Date.now() - pointer.startedAt;
     if (trackpadMode) {
-      if (pointer.moved < TRACKPAD_DEADZONE_PX && heldFor < LONG_PRESS_MS) {
-        send({ type: "click", button: "left" });
-        lastTrackpadTap = { time: Date.now(), x: pointer.startX, y: pointer.startY };
+      if (pointer.dragEligible) {
+        if (pointer.moved < TRACKPAD_DEADZONE_PX) {
+          cancelPendingTrackpadClick();
+          send({ type: "click", button: "left" });
+          send({ type: "click", button: "left" });
+        } else {
+          flushPendingTrackpadClick();
+        }
         markModeUsed("trackpad");
-      } else {
-        lastTrackpadTap = null;
+      } else if (pointer.moved < TRACKPAD_DEADZONE_PX && heldFor < LONG_PRESS_MS) {
+        deferTrackpadClick(pointer);
+        markModeUsed("trackpad");
       }
       return;
     }
@@ -427,6 +500,7 @@
   modeToggle.addEventListener("pointerdown", (event) => event.stopPropagation());
   modeToggle.addEventListener("click", () => {
     markModeUsed(trackpadMode ? "trackpad" : "scroll");
+    flushPendingTrackpadClick();
     if (activeDragPointer !== null) releaseMouseDrag(activeDragPointer);
     cancelMomentum();
     trackpadMode = !trackpadMode;
@@ -441,6 +515,44 @@
     showModeGuide();
   });
 
+  keyboardToggle.addEventListener("pointerdown", (event) => event.stopPropagation());
+  keyboardToggle.addEventListener("click", () => {
+    setKeyboardOpen(keyboardDock.hidden);
+  });
+  keyboardInput.addEventListener("focus", () => {
+    keyboardToggle.classList.add("is-focused");
+  });
+  keyboardInput.addEventListener("blur", () => {
+    keyboardToggle.classList.remove("is-focused");
+  });
+  keyboardInput.addEventListener("input", (event) => {
+    if (!event.isComposing) sendKeyboardChanges();
+  });
+  keyboardInput.addEventListener("compositionend", sendKeyboardChanges);
+  keyboardInput.addEventListener("beforeinput", (event) => {
+    if (
+      keyboardInput.value.length === 0
+      && event.inputType === "deleteContentBackward"
+    ) {
+      event.preventDefault();
+      sendKeyboardKey("backspace", 1);
+    } else if (
+      keyboardInput.value.length === 0
+      && event.inputType === "deleteContentForward"
+    ) {
+      event.preventDefault();
+      sendKeyboardKey("delete", 1);
+    }
+  });
+  keyboardInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      sendKeyboardKey("enter", 1);
+    } else if (event.key === "Escape") {
+      setKeyboardOpen(false);
+    }
+  });
+
   surface.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     event.preventDefault();
@@ -449,11 +561,17 @@
     if (activeDragPointer !== null) releaseMouseDrag(activeDragPointer);
     markModeUsed(trackpadMode ? "trackpad" : "scroll");
     const now = Date.now();
-    const previousTap = lastTrackpadTap;
+    const previousTap = pendingTrackpadClick;
     const dragEligible = trackpadMode
       && previousTap
       && now - previousTap.time <= DOUBLE_TAP_MS
       && Math.hypot(event.clientX - previousTap.x, event.clientY - previousTap.y) <= DOUBLE_TAP_RADIUS_PX;
+    if (dragEligible) {
+      window.clearTimeout(previousTap.timer);
+      previousTap.timer = null;
+    } else if (previousTap) {
+      flushPendingTrackpadClick();
+    }
     const pointer = {
       id: event.pointerId,
       x: event.clientX,
@@ -474,17 +592,16 @@
       dragEligible: Boolean(dragEligible),
       dragging: false,
       rightClicked: false,
-      rightClickCandidate: false,
       holdTimer: null,
     };
     surface.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, pointer);
     if (pointers.size > 1) {
       scrollRemainder = 0;
-      lastTrackpadTap = null;
+      flushPendingTrackpadClick();
       for (const activePointer of pointers.values()) activePointer.pinched = true;
       beginMultiTouchGesture();
-    } else if (trackpadMode) {
+    } else if (trackpadMode && !pointer.dragEligible) {
       pointer.holdTimer = window.setTimeout(() => {
         if (
           pointers.has(pointer.id)
@@ -492,14 +609,9 @@
           && !pointer.pinched
           && pointer.moved < TRACKPAD_DEADZONE_PX
         ) {
-          if (pointer.dragEligible) {
-            pointer.rightClickCandidate = true;
-          } else {
-            pointer.rightClicked = true;
-            lastTrackpadTap = null;
-            send({ type: "click", button: "right" });
-            markModeUsed("trackpad");
-          }
+          pointer.rightClicked = true;
+          send({ type: "click", button: "right" });
+          markModeUsed("trackpad");
         }
       }, LONG_PRESS_MS);
     }
@@ -526,8 +638,8 @@
       if (pointer.rightClicked) return;
       if (pointer.moved >= TRACKPAD_DEADZONE_PX) {
         stopPointerTimer(pointer);
-        pointer.rightClickCandidate = false;
         if (pointer.dragEligible && !pointer.dragging) {
+          cancelPendingTrackpadClick();
           const scale = trackpadSpeed(
             pointer,
             event.clientX - pointer.startX,
@@ -544,7 +656,7 @@
         } else if (pointer.dragging) {
           sendTrackpadMove(pointer, dx, dy, now);
         } else {
-          lastTrackpadTap = null;
+          cancelPendingTrackpadClick();
           const moveX = event.clientX - pointer.lastSentX;
           const moveY = event.clientY - pointer.lastSentY;
           pointer.lastSentX = event.clientX;

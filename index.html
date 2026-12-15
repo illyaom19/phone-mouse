@@ -54,5 +54,18 @@
       </svg>
       <span>Trackpad</span>
     </button>
+
+    <button id="keyboard-toggle" class="keyboard-toggle" type="button" aria-expanded="false" aria-controls="keyboard-dock" aria-label="Open keyboard for PC">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="2.5" y="5" width="19" height="14" rx="2.5"></rect>
+        <path d="M6 9h.01M9 9h.01M12 9h.01M15 9h.01M18 9h.01M7 12h.01M10 12h.01M13 12h.01M16 12h.01M8 15h8"></path>
+      </svg>
+      <span>Keyboard</span>
+    </button>
+
+    <div id="keyboard-dock" class="keyboard-dock" hidden>
+      <label class="visually-hidden" for="keyboard-input">Type on the connected PC</label>
+      <textarea id="keyboard-input" rows="1" enterkeyhint="enter" autocapitalize="sentences" autocomplete="off" spellcheck="false" placeholder="Type on your PC"></textarea>
+    </div>
   </body>
 </html>
