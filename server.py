@@ -250,6 +250,11 @@ def get_lan_ip():
         sock.close()
 
 
+def resource_directory():
+    bundle_directory = getattr(sys, "_MEIPASS", None)
+    return Path(bundle_directory) if bundle_directory else Path(__file__).parent
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the phone-mouse local input bridge.")
     parser.add_argument("--port", type=int, default=8000)
@@ -264,7 +269,7 @@ def main():
         return 1
 
     pairing_key = secrets.token_urlsafe(24)
-    handler = make_handler(pairing_key, controller, Path(__file__).parent)
+    handler = make_handler(pairing_key, controller, resource_directory())
     try:
         server = ThreadingHTTPServer(("0.0.0.0", args.port), handler)
     except OSError as exc:

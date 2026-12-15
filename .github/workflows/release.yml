@@ -1,0 +1,71 @@
+name: Build companion release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            asset: phone-mouse-linux-x86_64
+            extension: ""
+          - runner: windows-2022
+            asset: phone-mouse-windows-x86_64.exe
+            extension: ".exe"
+          - runner: macos-15-intel
+            asset: phone-mouse-macos-x86_64
+            extension: ""
+          - runner: macos-15
+            asset: phone-mouse-macos-arm64
+            extension: ""
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Build executable
+        run: |
+          python -m PyInstaller --clean --noconfirm phone-mouse.spec
+          mv "dist/phone-mouse${{ matrix.extension }}" "dist/${{ matrix.asset }}"
+        shell: bash
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download executables
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: phone-mouse-*
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "phone-mouse $GITHUB_REF_NAME" \
+            --generate-notes

@@ -6,22 +6,27 @@ Use your phone as a scroll controller for your PC, with an optional trackpad mod
 
 Once enabled, GitHub Pages hosts the interface and setup instructions, but a browser cannot send mouse input to a PC by itself. Run the small companion on the PC you want to control; it serves the same interface over your local network and forwards gestures to the desktop.
 
-1. Install Python 3.9 or newer on the PC.
-2. Clone this repository and install its one input-library dependency:
-
-   ```sh
-   python -m pip install -r requirements.txt
-   ```
-
-3. Start the companion:
-
-   ```sh
-   python server.py
-   ```
-
-4. On your phone, open the `http://...` link printed by the companion. Allow Python through the firewall for your **private/local network** if prompted. Both devices must be on the same Wi-Fi or LAN.
+1. Download the executable for your platform from [GitHub Releases](https://github.com/illyaom19/phone-mouse/releases/latest).
+2. On Windows, run the `.exe`. On macOS/Linux, run the downloaded file from a terminal (use `chmod +x <file>` first if needed). Keep the terminal open; it prints the phone link.
+3. On your phone, open the `http://...` link printed by the companion. Allow it through the firewall for your **private/local network** if prompted. Both devices must be on the same Wi-Fi or LAN.
 
 The phone opens the controller directly from the PC, not the public GitHub Pages URL. Browsers block a secure GitHub Pages site from connecting to an unsecured local HTTP service.
+
+## Run from source
+
+If you prefer to run the Python source, install Python 3.9 or newer, clone this repository, then install its input-library dependency:
+
+```sh
+python -m pip install -r requirements.txt
+```
+
+Start the companion:
+
+```sh
+python server.py
+```
+
+Pushing a `v*` tag builds Windows x64, Linux x64, and macOS Intel/Apple Silicon executables and publishes them as a GitHub Release.
 
 ## Gestures
 
