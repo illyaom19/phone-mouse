@@ -12,6 +12,9 @@
 
 * {
   box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 html,
@@ -45,9 +48,6 @@ a {
   justify-content: space-between;
   padding: max(24px, env(safe-area-inset-top)) 24px max(26px, env(safe-area-inset-bottom));
   touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
 }
 
 .topbar {

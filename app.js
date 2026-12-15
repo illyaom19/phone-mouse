@@ -4,10 +4,14 @@
   const WHEEL_STEP_PX = 34;
   const MOMENTUM_DECAY = 0.9;
   const MOMENTUM_MIN_SPEED = 0.035;
-  const TRACKPAD_DEADZONE_PX = 9;
+  const TRACKPAD_DEADZONE_PX = 8;
+  const TRACKPAD_BASE_SPEED = 1.65;
+  const TRACKPAD_MAX_ACCELERATION = 1.35;
   const LONG_PRESS_MS = 520;
   const DOUBLE_TAP_MS = 420;
   const DOUBLE_TAP_RADIUS_PX = 28;
+  const MULTI_TOUCH_DEADZONE_PX = 9;
+  const PINCH_DEADZONE_PX = 24;
   const DRAG_HEARTBEAT_MS = 2000;
 
   const key = new URLSearchParams(location.search).get("key");
@@ -22,7 +26,7 @@
   const guideLines = firstUseGuide.querySelectorAll("p");
   const pointers = new Map();
   let trackpadMode = false;
-  let pinchDistance = null;
+  let multiTouchGesture = null;
   let scrollRemainder = 0;
   let momentumFrame = null;
   let lastTrackpadTap = null;
@@ -44,13 +48,51 @@
     }
   };
 
+  const getCenter = () => {
+    const activePointers = [...pointers.values()];
+    if (activePointers.length < 2) return null;
+    return {
+      x: (activePointers[0].x + activePointers[1].x) / 2,
+      y: (activePointers[0].y + activePointers[1].y) / 2,
+    };
+  };
+
+  const beginMultiTouchGesture = () => {
+    const center = getCenter();
+    const distance = getDistance();
+    if (!center || distance === null) return;
+    multiTouchGesture = {
+      kind: null,
+      axis: null,
+      startCenter: center,
+      lastCenter: center,
+      startDistance: distance,
+      lastDistance: distance,
+      startPositions: new Map(
+        [...pointers].map(([id, pointer]) => [id, { x: pointer.x, y: pointer.y }]),
+      ),
+    };
+  };
+
+  const trackpadSpeed = (pointer, dx, dy, now) => {
+    const elapsed = Math.max(8, now - pointer.lastMoveTime);
+    pointer.lastMoveTime = now;
+    const speed = Math.hypot(dx, dy) / elapsed;
+    return TRACKPAD_BASE_SPEED + Math.min(TRACKPAD_MAX_ACCELERATION, speed * 0.8);
+  };
+
+  const sendTrackpadMove = (pointer, dx, dy, now) => {
+    const speed = trackpadSpeed(pointer, dx, dy, now);
+    send({ type: "move", dx: Math.round(dx * speed), dy: Math.round(dy * speed) });
+  };
+
   const showModeGuide = () => {
     const mode = trackpadMode ? "trackpad" : "scroll";
     guideLines[0].textContent = trackpadMode
       ? "Move pointer · tap to click · hold for right-click"
       : "Swipe up/down or side to side to scroll · pinch to zoom";
     guideLines[1].textContent = trackpadMode
-      ? "Double-tap, hold, and drag to drag"
+      ? "Two fingers scroll · pinch to zoom · double-tap and drag"
       : "Tap to click · use Trackpad for pointer control";
     firstUseGuide.hidden = !key || hasUsedMode(mode);
   };
@@ -235,7 +277,7 @@
     activeDragPointer = pointer.id;
     send({ type: "button", button: "left", pressed: true });
     startDragHeartbeat();
-    send({ type: "move", dx: Math.round(dx * 1.7), dy: Math.round(dy * 1.7) });
+    send({ type: "move", dx, dy });
   };
 
   const stopPointerTimer = (pointer) => {
@@ -250,7 +292,7 @@
     if (!pointer) return;
     stopPointerTimer(pointer);
     pointers.delete(event.pointerId);
-    pinchDistance = pointers.size === 2 ? getDistance() : null;
+    if (pointers.size < 2) multiTouchGesture = null;
 
     if (pointer.dragging) {
       releaseMouseDrag(pointer.id);
@@ -324,12 +366,71 @@
     scrollRemainder -= steps * WHEEL_STEP_PX;
   };
 
+  const handleMultiTouchMove = () => {
+    if (!multiTouchGesture) return;
+    const center = getCenter();
+    const distance = getDistance();
+    if (!center || distance === null) return;
+
+    const gesture = multiTouchGesture;
+    const totalX = center.x - gesture.startCenter.x;
+    const totalY = center.y - gesture.startCenter.y;
+    const totalDistance = distance - gesture.startDistance;
+
+    if (gesture.kind === null) {
+      const fingerTravel = [...pointers].map(([id, pointer]) => {
+        const start = gesture.startPositions.get(id);
+        return Math.hypot(pointer.x - start.x, pointer.y - start.y);
+      });
+      if (!fingerTravel.every((travel) => travel >= 4)) return;
+
+      if (Math.abs(totalDistance) >= PINCH_DEADZONE_PX) {
+        gesture.kind = "pinch";
+      } else if (
+        trackpadMode
+        && Math.max(Math.abs(totalX), Math.abs(totalY)) >= MULTI_TOUCH_DEADZONE_PX
+      ) {
+        const axis = Math.abs(totalY) >= Math.abs(totalX) * AXIS_LOCK_RATIO
+          ? "vertical"
+          : Math.abs(totalX) >= Math.abs(totalY) * AXIS_LOCK_RATIO
+            ? "horizontal"
+            : null;
+        if (axis === null) return;
+        gesture.kind = "scroll";
+        gesture.axis = axis;
+        gesture.lastCenter = gesture.startCenter;
+      } else {
+        return;
+      }
+    }
+
+    if (gesture.kind === "pinch") {
+      const distanceDelta = distance - gesture.lastDistance;
+      if (Math.abs(distanceDelta) >= PINCH_DEADZONE_PX) {
+        send({ type: "zoom", delta: distanceDelta > 0 ? 1 : -1 });
+        gesture.lastDistance = distance;
+      }
+      return;
+    }
+
+    const axisPosition = gesture.axis === "vertical" ? center.y : center.x;
+    const previousPosition = gesture.axis === "vertical"
+      ? gesture.lastCenter.y
+      : gesture.lastCenter.x;
+    scrollRemainder += axisPosition - previousPosition;
+    gesture.lastCenter = center;
+    const steps = Math.trunc(scrollRemainder / WHEEL_STEP_PX);
+    sendScroll(gesture.axis, steps);
+    scrollRemainder -= steps * WHEEL_STEP_PX;
+  };
+
   modeToggle.addEventListener("pointerdown", (event) => event.stopPropagation());
   modeToggle.addEventListener("click", () => {
     markModeUsed(trackpadMode ? "trackpad" : "scroll");
     if (activeDragPointer !== null) releaseMouseDrag(activeDragPointer);
     cancelMomentum();
     trackpadMode = !trackpadMode;
+    multiTouchGesture = null;
     surface.classList.toggle("is-trackpad-mode", trackpadMode);
     modeToggle.setAttribute("aria-pressed", String(trackpadMode));
     modeToggle.setAttribute(
@@ -362,6 +463,9 @@
       moved: 0,
       startedAt: now,
       lastSampleTime: performance.now(),
+      lastMoveTime: performance.now(),
+      lastSentX: event.clientX,
+      lastSentY: event.clientY,
       axis: null,
       axisPosition: null,
       axisVelocityPosition: null,
@@ -375,10 +479,11 @@
     };
     surface.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, pointer);
-    pinchDistance = pointers.size === 2 ? getDistance() : null;
     if (pointers.size > 1) {
       scrollRemainder = 0;
+      lastTrackpadTap = null;
       for (const activePointer of pointers.values()) activePointer.pinched = true;
+      beginMultiTouchGesture();
     } else if (trackpadMode) {
       pointer.holdTimer = window.setTimeout(() => {
         if (
@@ -413,13 +518,7 @@
 
     if (pointers.size >= 2) {
       for (const activePointer of pointers.values()) activePointer.pinched = true;
-      const distance = getDistance();
-      if (distance !== null && pinchDistance !== null && Math.abs(distance - pinchDistance) >= 24) {
-        send({ type: "zoom", delta: distance > pinchDistance ? 1 : -1 });
-        pinchDistance = distance;
-      } else if (pinchDistance === null) {
-        pinchDistance = distance;
-      }
+      handleMultiTouchMove();
       return;
     }
 
@@ -429,19 +528,29 @@
         stopPointerTimer(pointer);
         pointer.rightClickCandidate = false;
         if (pointer.dragEligible && !pointer.dragging) {
-          startMouseDrag(
+          const scale = trackpadSpeed(
             pointer,
             event.clientX - pointer.startX,
             event.clientY - pointer.startY,
+            now,
+          );
+          pointer.lastSentX = event.clientX;
+          pointer.lastSentY = event.clientY;
+          startMouseDrag(
+            pointer,
+            Math.round((event.clientX - pointer.startX) * scale),
+            Math.round((event.clientY - pointer.startY) * scale),
           );
         } else if (pointer.dragging) {
-          send({ type: "move", dx: Math.round(dx * 1.7), dy: Math.round(dy * 1.7) });
+          sendTrackpadMove(pointer, dx, dy, now);
         } else {
           lastTrackpadTap = null;
-          send({ type: "move", dx: Math.round(dx * 1.7), dy: Math.round(dy * 1.7) });
+          const moveX = event.clientX - pointer.lastSentX;
+          const moveY = event.clientY - pointer.lastSentY;
+          pointer.lastSentX = event.clientX;
+          pointer.lastSentY = event.clientY;
+          sendTrackpadMove(pointer, moveX, moveY, now);
         }
-      } else if (!pointer.dragEligible && Math.hypot(dx, dy) > 1) {
-        send({ type: "move", dx: Math.round(dx * 1.7), dy: Math.round(dy * 1.7) });
       }
       return;
     }
