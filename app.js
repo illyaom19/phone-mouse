@@ -8,11 +8,13 @@
   const gestureTitle = document.querySelector("#gesture-title");
   const gestureHint = document.querySelector("#gesture-hint");
   const modeLabel = document.querySelector(".mode-label");
+  const setupMessage = setupNotice.querySelector("p");
   const pointers = new Map();
   let trackpadMode = false;
   let pinchDistance = null;
   let scrollRemainder = 0;
   let unavailable = false;
+  let invalidPairing = false;
 
   const setConnection = (connected, label) => {
     connection.classList.toggle("is-connected", connected);
@@ -30,13 +32,30 @@
         }
       : { method: "GET" };
     const response = await fetch(path, options);
-    if (!response.ok) throw new Error(`Bridge returned ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(`Bridge returned ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
     return response.json();
+  };
+
+  const showPairingIssue = () => {
+    unavailable = true;
+    invalidPairing = true;
+    setConnection(false, "Link expired");
+    setupMessage.textContent =
+      "This link does not match the running companion. Scan its current QR code or reopen the full link printed by the PC.";
+    setupNotice.hidden = false;
   };
 
   const send = (payload) => {
     if (!key || unavailable) return;
-    request("/api/input", payload).catch(() => {
+    request("/api/input", payload).catch((error) => {
+      if (error.status === 401) {
+        showPairingIssue();
+        return;
+      }
       unavailable = true;
       setConnection(false, "Bridge unavailable");
     });
@@ -47,12 +66,20 @@
       setConnection(false, "Open PC link");
       return;
     }
+    if (invalidPairing) return;
     try {
       await request(`/api/status?key=${encodeURIComponent(key)}`);
       unavailable = false;
+      invalidPairing = false;
       setConnection(true, "Connected to PC");
-    } catch {
-      setConnection(false, "PC not found");
+      setupMessage.textContent =
+        "To control your PC, run the companion on it and open the phone link it prints.";
+    } catch (error) {
+      if (error.status === 401) {
+        showPairingIssue();
+      } else {
+        setConnection(false, "PC not reachable");
+      }
     }
   };
 

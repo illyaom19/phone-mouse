@@ -1,9 +1,11 @@
+import io
 import json
 import threading
 import unittest
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 import server
 
@@ -52,6 +54,19 @@ class InputValidationTests(unittest.TestCase):
         ):
             with self.subTest(action=action), self.assertRaises(server.InputValidationError):
                 server.validate_input(action)
+
+
+class PairingQrTests(unittest.TestCase):
+    def test_prints_scannable_black_and_white_qr_matrix(self):
+        output = io.StringIO()
+        with patch("sys.stdout", output):
+            server.print_pairing_qr("http://192.168.1.8:8000/?key=test-key")
+
+        rendered = output.getvalue()
+        self.assertIn("Scan this QR code with your phone", rendered)
+        self.assertIn("\x1b[40m", rendered)
+        self.assertIn("\x1b[47m", rendered)
+        self.assertTrue(rendered.rstrip().endswith("\x1b[0m"))
 
 
 class HttpAuthTests(unittest.TestCase):

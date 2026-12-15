@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 import mimetypes
+import os
 import platform
 import secrets
 import socket
@@ -12,6 +13,8 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+import qrcode
 
 
 MAX_BODY_SIZE = 16 * 1024
@@ -178,7 +181,7 @@ def make_handler(pairing_key, controller, static_root):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; connect-src 'self'; script-src 'self'; "
+                "default-src 'self'; connect-src 'self'; img-src 'self' data:; script-src 'self'; "
                 "style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
             )
             self.end_headers()
@@ -255,6 +258,50 @@ def resource_directory():
     return Path(bundle_directory) if bundle_directory else Path(__file__).parent
 
 
+def enable_windows_ansi():
+    if os.name != "nt" or not sys.stdout.isatty():
+        return True
+
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.SetConsoleMode.restype = wintypes.BOOL
+    handle = kernel32.GetStdHandle(-11)
+    mode = wintypes.DWORD()
+    if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+        return False
+    return bool(kernel32.SetConsoleMode(handle, mode.value | 0x0004))
+
+
+def print_pairing_qr(url):
+    if not enable_windows_ansi():
+        print("QR display unavailable in this console; use the pairing URL above.")
+        return
+
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=4)
+    qr.add_data(url)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+
+    print("\nScan this QR code with your phone:")
+    for row in matrix:
+        parts = []
+        current_background = None
+        for dark in row:
+            background = "\x1b[40m" if dark else "\x1b[47m"
+            if background != current_background:
+                parts.append(background)
+                current_background = background
+            parts.append("  ")
+        print("".join(parts) + "\x1b[0m")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the phone-mouse local input bridge.")
     parser.add_argument("--port", type=int, default=8000)
@@ -280,11 +327,13 @@ def main():
         )
         return 1
     server.daemon_threads = True
+    pairing_url = f"http://{get_lan_ip()}:{args.port}/?key={pairing_key}"
     print(
         f"Phone-mouse bridge listening on 0.0.0.0:{args.port}\n"
-        f"Pair this phone at http://{get_lan_ip()}:{args.port}/?key={pairing_key}",
+        f"Pair this phone at {pairing_url}",
         flush=True,
     )
+    print_pairing_qr(pairing_url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
